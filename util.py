@@ -389,26 +389,41 @@ def is_all_alpha_or_numeric(text):
     return ret
 
 def get_brave_bin_path():
-    brave_path = ""
-    if platform.system() == 'Windows':
-        brave_path = "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
-        if not os.path.exists(brave_path):
-            brave_path = os.path.expanduser('~') + "\\AppData\\Local\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
-        if not os.path.exists(brave_path):
-            brave_path = "C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
-        if not os.path.exists(brave_path):
-            brave_path = "D:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
-
-    if platform.system() == 'Linux':
-        brave_path = "/usr/bin/brave-browser"
-
-    if platform.system() == 'Darwin':
-        brave_path = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
-
-    return brave_path
+    return _get_brave_bin_path(beta=False)
 
 def get_brave_beta_bin_path():
-    return '/Applications/Brave Browser Beta.app/Contents/MacOS/Brave Browser Beta'
+    return _get_brave_bin_path(beta=True)
+
+def _get_brave_bin_path(*, beta):
+    system = platform.system()
+    if system == "Windows":
+        browser_dir = "Brave-Browser-Beta" if beta else "Brave-Browser"
+        relative_path = pathlib.Path("BraveSoftware", browser_dir, "Application", "brave.exe")
+        install_roots = (
+            os.environ.get("ProgramW6432", r"C:\Program Files"),
+            os.environ.get("LOCALAPPDATA", os.path.expanduser(r"~\AppData\Local")),
+            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            r"D:\Program Files",
+        )
+        for root in install_roots:
+            candidate = pathlib.Path(root) / relative_path
+            if candidate.is_file():
+                return str(candidate)
+        return str(pathlib.Path(install_roots[0]) / relative_path)
+
+    if system == "Linux":
+        return "/usr/bin/brave-browser-beta" if beta else "/usr/bin/brave-browser"
+
+    if system == "Darwin":
+        app_name = "Brave Browser Beta" if beta else "Brave Browser"
+        relative_path = pathlib.Path(f"{app_name}.app", "Contents", "MacOS", app_name)
+        brave_path = pathlib.Path("/Applications") / relative_path
+        user_install = pathlib.Path.home() / "Applications" / relative_path
+        if not brave_path.is_file() and user_install.is_file():
+            return str(user_install)
+        return str(brave_path)
+
+    return ""
 
 def get_chrome_beta_bin_path():
     return '/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta'
@@ -1985,26 +2000,12 @@ def launch_maxbot(script_name="chrome_tixcraft", filename="", homepage="", kktix
             cmd = script_name + '.exe ' + ' '.join(cmd_argument)
         subprocess.Popen(cmd, shell=True, cwd=working_dir)
     else:
-        interpreter_binary = 'python'
-        interpreter_binary_alt = 'python3'
-        if platform.system() != 'Windows':
-            interpreter_binary = 'python3'
-            interpreter_binary_alt = 'python'
-        print("execute in shell mode.")
-
+        print("Launch with Python:", sys.executable)
         try:
-            print('try', interpreter_binary)
-            cmd_array = [interpreter_binary, script_name + '.py'] + cmd_argument
-            s=subprocess.Popen(cmd_array, cwd=working_dir)
-        except Exception as exc:
-            print('try', interpreter_binary_alt)
-            try:
-                cmd_array = [interpreter_binary_alt, script_name + '.py'] + cmd_argument
-                s=subprocess.Popen(cmd_array, cwd=working_dir)
-            except Exception as exc:
-                msg=str(exc)
-                print("exeption:", msg)
-                pass
+            cmd_array = [sys.executable, script_name + '.py'] + cmd_argument
+            subprocess.Popen(cmd_array, cwd=working_dir)
+        except OSError as exc:
+            print("Could not launch MaxBot:", exc)
 
 def get_token():
     return str(uuid.uuid4().hex)

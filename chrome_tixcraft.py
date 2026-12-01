@@ -35,6 +35,7 @@ from urllib3.exceptions import InsecureRequestWarning
 
 import util
 from NonBrowser import NonBrowser
+from playwright_driver import PlaywrightDriver
 
 try:
     import ddddocr
@@ -112,6 +113,8 @@ CONST_WEBDRIVER_TYPE_SELENIUM = "selenium"
 CONST_WEBDRIVER_TYPE_UC = "undetected_chromedriver"
 CONST_WEBDRIVER_TYPE_DP = "DrissionPage"
 CONST_WEBDRIVER_TYPE_NODRIVER = "nodriver"
+CONST_WEBDRIVER_TYPE_PLAYWRIGHT = "playwright"
+CONST_PLAYWRIGHT_BROWSERS = ("chrome", "chrome-beta", "brave", "brave-beta")
 CONST_CHROME_FAMILY = ["chrome","chrome-beta","edge","brave","brave-beta"]
 CONST_PREFS_DICT = {
     "credentials_enable_service": False, 
@@ -638,6 +641,12 @@ def close_browser_tabs(driver):
         except Exception as excSwithFail:
             pass
 
+def get_action_chains(driver):
+    if isinstance(driver, PlaywrightDriver):
+        return driver.action_chains()
+    return ActionChains(driver)
+
+
 def get_driver_by_config(config_dict):
     driver = None
 
@@ -668,7 +677,39 @@ def get_driver_by_config(config_dict):
     webdriver_path = os.path.join(Root_Dir, "webdriver")
     #print("platform.system().lower():", platform.system().lower())
 
-    if config_dict["browser"] in ["chrome","chrome-beta","brave","brave-beta"]:
+    use_playwright = config_dict["webdriver_type"] == CONST_WEBDRIVER_TYPE_PLAYWRIGHT
+    if use_playwright:
+        browser = config_dict["browser"]
+        if browser not in CONST_PLAYWRIGHT_BROWSERS:
+            print("Playwright mode supports Google Chrome, Google Chrome Beta, Brave, and Brave Beta.")
+            return None
+        launch_options = {"channel": browser}
+        if browser in ("brave", "brave-beta"):
+            brave_path = util.get_brave_beta_bin_path() if browser == "brave-beta" else util.get_brave_bin_path()
+            if not os.path.isfile(brave_path):
+                print(f"Playwright could not find {browser}. Install the selected browser and try again.")
+                if brave_path:
+                    print(f"Expected browser executable: {brave_path}")
+                return None
+            launch_options = {"executable_path": brave_path}
+        try:
+            driver = PlaywrightDriver(
+                headless=config_dict["advanced"]["headless"],
+                proxy=config_dict["advanced"]["proxy_server_port"],
+                performance_log="ticketplus.com.tw" in homepage,
+                **launch_options,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != "playwright":
+                raise
+            install_command = subprocess.list2cmdline([sys.executable, "-m", "pip", "install", "playwright"])
+            print(f"Playwright is missing from Python: {sys.executable}")
+            print(f"Install Playwright with: {install_command}")
+            return None
+        except Exception as exc:
+            print(f"Playwright could not start {browser}: {exc}")
+            return None
+    elif config_dict["browser"] in ["chrome","chrome-beta","brave","brave-beta"]:
         # method 6: Selenium Stealth
         if config_dict["webdriver_type"] == CONST_WEBDRIVER_TYPE_SELENIUM:
             driver = load_chromdriver_normal(config_dict, config_dict["webdriver_type"])
@@ -4780,7 +4821,7 @@ def cityline_next_button_press(driver):
         try:
             if el_btn.is_enabled():
                 #el_btn.click()
-                builder = ActionChains(driver)
+                builder = get_action_chains(driver)
                 builder.move_to_element(el_nav)
                 builder.click(el_btn)
                 builder.perform()
@@ -5312,7 +5353,7 @@ def assign_text(driver, by, query, val, overwrite = False, submit=False, overwri
 
                 if is_do_keyin:
                     if len(inputed_text) > 0:
-                        builder = ActionChains(driver)
+                        builder = get_action_chains(driver)
                         builder.move_to_element(el_text)
                         builder.click(el_text)
                         if platform.system() == 'Darwin':
@@ -7874,7 +7915,7 @@ def hkticketing_nav_to_footer(driver):
         el_nav = None
         el_nav = driver.find_element(By.CSS_SELECTOR, '#wrapFooter')
         if not el_nav is None:
-            builder = ActionChains(driver)
+            builder = get_action_chains(driver)
             builder.move_to_element(el_nav)
             builder.click(el_nav)
             builder.perform()
@@ -10829,6 +10870,8 @@ def get_current_url(driver):
         except Exception as excSwithFail:
             #print("excSwithFail:", excSwithFail)
             pass
+        if window_handles_count == 0 and isinstance(driver, PlaywrightDriver):
+            return "", True
         if window_handles_count==0:
             try:
                 driver_log = driver.get_log('driver')[-1]['message']
@@ -10904,7 +10947,10 @@ def reset_webdriver(driver, config_dict, url):
     new_driver = None
     try:
         cookies = driver.get_cookies()
-        driver.close()
+        if isinstance(driver, PlaywrightDriver):
+            driver.quit()
+        else:
+            driver.close()
         config_dict["homepage"]=url
         new_driver = get_driver_by_config(config_dict)
         for cookie in cookies:

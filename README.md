@@ -130,6 +130,18 @@ python3 chrome_tixcraft.py
 python3 chrome_tixcraft.py --input settings.json
 ```
 
+### 選用 Playwright
+
+在執行 MaxBot 的 Python 環境中安裝：
+
+```bash
+python -m pip install playwright
+```
+
+在 `settings.py` 開啟的網頁將「WebDriver類別」選為 **Playwright (Chromium)**，再選擇電腦上已安裝的 **Google Chrome**、**Google Chrome Beta**、**Brave** 或 **Brave Beta**，儲存後執行。若直接編輯設定檔，將 `webdriver_type` 設為 `playwright`，並將 `browser` 設為 `chrome`、`chrome-beta`、`brave` 或 `brave-beta`。
+
+Playwright 會啟動所選的瀏覽器，且不載入 Chrome 擴充功能。Cityline 和 ibon 沿用既有的 nodriver 模式。
+
 #### 如果遇到 MaxBot 改版, 請重新操作上面 4 個步驟一次, 即可取得新的版本.
 
 #### 如果 MaxBot 沒改版, 第二次要再執行的話, 使用 Step 2 + Step 4, 這 2 行指令, 就可以執行 MaxBot.

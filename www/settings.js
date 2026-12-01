@@ -658,7 +658,7 @@ function check_unsaved_fields() {
 function homepage_onchange() {
     // for tixcraft.
     // PS: nodriver for tixcraft are not full support, ex: verify code, '/ticket/verify/'
-    if (homepage.value.indexOf("tixcraft.com") > 0) {
+    if (webdriver_type.value !== "playwright" && homepage.value.indexOf("tixcraft.com") > 0) {
         $("#webdriver_type").val("undetected_chromedriver");
     }
 }
