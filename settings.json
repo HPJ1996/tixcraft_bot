@@ -101,6 +101,9 @@
         "idle_keyword": "",
         "resume_keyword": "",
         "idle_keyword_second": "",
-        "resume_keyword_second": ""
+        "resume_keyword_second": "",
+        "tixcraft_date_auto_reload": true,
+        "tixcraft_area_auto_reload": false,
+        "tixcraft_ticket_auto_reload": false
     }
 }

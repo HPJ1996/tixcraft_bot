@@ -36,6 +36,16 @@ const max_dwell_time = document.querySelector('#max_dwell_time');
 
 const cityline_queue_retry = document.querySelector('#cityline_queue_retry');
 
+const tixcraftAutoReloadFields = [
+    "tixcraft_date_auto_reload", "tixcraft_area_auto_reload", "tixcraft_ticket_auto_reload",
+].map(id => document.getElementById(id));
+
+function tixcraftAutoReloadEnabled(field, settings) {
+    const previous = field.id === "tixcraft_date_auto_reload"
+        ? (settings.tixcraft?.auto_reload_coming_soon_page ?? true)
+        : settings.advanced.tixcraft_selection_auto_reload;
+    return (settings.advanced[field.id] ?? previous) === true;
+}
 const auto_reload_page_interval = document.querySelector('#auto_reload_page_interval');
 const auto_reload_overheat_count = document.querySelector('#auto_reload_overheat_count');
 const auto_reload_overheat_cd = document.querySelector('#auto_reload_overheat_cd');
@@ -139,6 +149,9 @@ function load_settins_to_form(settings) {
 
         cityline_queue_retry.checked = settings.cityline.cityline_queue_retry;
 
+        for (const field of tixcraftAutoReloadFields) {
+            field.checked = tixcraftAutoReloadEnabled(field, settings);
+        }
         auto_reload_page_interval.value = settings.advanced.auto_reload_page_interval;
         auto_reload_overheat_count.value = settings.advanced.auto_reload_overheat_count;
         auto_reload_overheat_cd.value = settings.advanced.auto_reload_overheat_cd;
@@ -400,6 +413,9 @@ function save_changes_to_dict(silent_flag) {
 
             settings.cityline.cityline_queue_retry = cityline_queue_retry.checked;
 
+            for (const field of tixcraftAutoReloadFields) {
+                settings.advanced[field.id] = field.checked;
+            }
             settings.advanced.auto_reload_page_interval = Number(auto_reload_page_interval.value);
             settings.advanced.auto_reload_overheat_count = Number(auto_reload_overheat_count.value);
             settings.advanced.auto_reload_overheat_cd = Number(auto_reload_overheat_cd.value);
@@ -624,6 +640,10 @@ function check_unsaved_fields() {
                 $("#" + f).removeClass("is-invalid");
             }
         });
+
+        for (const field of tixcraftAutoReloadFields) {
+            field.classList.toggle('is-invalid', field.checked !== tixcraftAutoReloadEnabled(field, settings));
+        }
 
         // check spcial feature for sites.
         if (homepage.value.length) {

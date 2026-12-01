@@ -1068,6 +1068,10 @@ def tixcraft_date_auto_select(driver, url, config_dict, domain_name):
     date_keyword = config_dict["date_auto_select"]["date_keyword"].strip()
     pass_date_is_sold_out_enable = config_dict["tixcraft"]["pass_date_is_sold_out"]
     auto_reload_coming_soon_page_enable = config_dict["tixcraft"]["auto_reload_coming_soon_page"]
+    if "ticketmaster" not in domain_name:
+        auto_reload_coming_soon_page_enable = config_dict["advanced"].get(
+            "tixcraft_date_auto_reload", auto_reload_coming_soon_page_enable
+        ) is True
 
     # PS: for big events, check sold out text maybe not helpful, due to database is too busy.
     sold_out_text_list = ["選購一空","已售完","No tickets available","Sold out","空席なし","完売した"]
@@ -1684,13 +1688,12 @@ def tixcraft_area_auto_select(driver, url, config_dict):
 
         # auto refresh for area list page.
         if is_need_refresh:
-            # disable auto refresh
-            '''
-            try:
-                driver.refresh()
-            except Exception as exc:
-                pass
-            '''
+            advanced = config_dict["advanced"]
+            if advanced.get("tixcraft_area_auto_reload", advanced.get("tixcraft_selection_auto_reload")) is True:
+                try:
+                    driver.refresh()
+                except Exception as exc:
+                    pass
 
             if config_dict["advanced"]["auto_reload_page_interval"] > 0:
                 time.sleep(config_dict["advanced"]["auto_reload_page_interval"])
@@ -2436,6 +2439,16 @@ def tixcraft_ticket_main(driver, config_dict, ocr, Captcha_Browser, domain_name)
         # should not enter this block, due to extension done.
         ticket_number = str(config_dict["ticket_number"])
         is_ticket_number_assigned = ticket_number_select_fill(driver, select_obj, ticket_number)
+        advanced = config_dict["advanced"]
+        if (not is_ticket_number_assigned and select_obj is not None
+                and "ticketmaster" not in domain_name
+                and advanced.get("tixcraft_ticket_auto_reload", advanced.get("tixcraft_selection_auto_reload")) is True):
+            try:
+                driver.refresh()
+            except Exception:
+                pass
+            time.sleep(max(0, advanced["auto_reload_page_interval"]))
+            return
 
     # must wait ticket number assign to focus captcha.
     if is_ticket_number_assigned:

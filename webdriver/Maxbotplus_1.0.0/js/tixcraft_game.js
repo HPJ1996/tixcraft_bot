@@ -155,6 +155,9 @@ function date_auto_reload() {
 
     if (reload) {
         if (settings) {
+            const autoReload = settings.advanced.tixcraft_date_auto_reload
+                ?? settings.tixcraft?.auto_reload_coming_soon_page ?? true;
+            if (domain !== "ticketmaster.sg" && autoReload !== true) return;
             if (gameInterval) clearInterval(gameInterval);
             
             let user_auto_reload_page_interval = settings.advanced.auto_reload_page_interval;

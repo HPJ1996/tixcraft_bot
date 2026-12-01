@@ -149,25 +149,15 @@ async function do_reload_if_not_overheat(user_auto_reload_page_interval, auto_re
 }
 
 function area_auto_reload() {
-    let reload = false;
-    if ($("ul.area-list > li:has(a)").length) {
-        if (settings) {
-            tixcraft_clean_exclude(settings);
-            tixcraft_area_keyword(settings);
-        }
-    } else {
-        reload = false; // disable auto refresh
-    }
+    if (!settings) return;
 
-    if (reload) {
-        if (settings) {
-            if (areaInterval) clearInterval(areaInterval);
-            
-            let user_auto_reload_page_interval = settings.advanced.auto_reload_page_interval;
-            let user_auto_reload_overheat_count = settings.advanced.auto_reload_overheat_count;
-            let user_auto_reload_overheat_cd = settings.advanced.auto_reload_overheat_cd;
-            do_reload_if_not_overheat(user_auto_reload_page_interval, user_auto_reload_overheat_count, user_auto_reload_overheat_cd);
-        }
+    if ($("ul.area-list > li:has(a)").length) {
+        tixcraft_clean_exclude(settings);
+        tixcraft_area_keyword(settings);
+    } else if ((settings.advanced.tixcraft_area_auto_reload ?? settings.advanced.tixcraft_selection_auto_reload) === true) {
+        if (areaInterval) clearInterval(areaInterval);
+        const {auto_reload_page_interval, auto_reload_overheat_count, auto_reload_overheat_cd} = settings.advanced;
+        do_reload_if_not_overheat(auto_reload_page_interval, auto_reload_overheat_count, auto_reload_overheat_cd);
     }
 }
 
