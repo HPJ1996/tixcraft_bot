@@ -8,6 +8,8 @@ const resume_button = document.querySelector('#resume_btn');
 
 // preference
 const homepage = document.querySelector('#homepage');
+const homepage_site = document.querySelector('#homepage_site');
+let customHomepage = '';
 const ticket_number = document.querySelector('#ticket_number');
 const refresh_datetime = document.querySelector('#refresh_datetime');
 const date_select_mode = document.querySelector('#date_select_mode');
@@ -105,13 +107,18 @@ const resume_keyword_second = document.querySelector('#resume_keyword_second');
 
 var settings = null;
 
-maxbot_load_api();
-
 function load_settins_to_form(settings) {
     if (settings) {
         //console.log("ticket_number:"+ settings.ticket_number);
         // preference
         homepage.value = settings.homepage;
+        homepage_site.value = homepage.value;
+        if (homepage_site.selectedIndex === -1) {
+            homepage_site.value = '';
+        }
+        homepage.readOnly = Boolean(homepage_site.value);
+        customHomepage = homepage.readOnly ? '' : homepage.value;
+        update_homepage_options();
         ticket_number.value = settings.ticket_number;
         refresh_datetime.value = settings.refresh_datetime;
         date_select_mode.value = settings.date_auto_select.mode;
@@ -566,7 +573,7 @@ function maxbot_save() {
 
 function check_unsaved_fields() {
     if (settings) {
-        const field_list_basic = ["homepage", "ticket_number", "refresh_datetime", "browser", "webdriver_type"];
+        const field_list_basic = ["ticket_number", "refresh_datetime", "browser", "webdriver_type"];
         field_list_basic.forEach(f => {
             const field = document.querySelector('#' + f);
             if (field.value != settings[f]) {
@@ -575,6 +582,10 @@ function check_unsaved_fields() {
                 $("#" + f).removeClass("is-invalid");
             }
         });
+        const homepageChanged = homepage.value !== settings.homepage;
+        homepage_site.classList.toggle('is-invalid', homepage.readOnly && homepageChanged);
+        homepage.classList.toggle('is-invalid', !homepage.readOnly && homepageChanged);
+
         const field_list_advance = [
             "tixcraft_sid",
             "ibonqware",
@@ -645,37 +656,25 @@ function check_unsaved_fields() {
             field.classList.toggle('is-invalid', field.checked !== tixcraftAutoReloadEnabled(field, settings));
         }
 
-        // check spcial feature for sites.
-        if (homepage.value.length) {
-            let special_site = "";
-            const special_site_list = ["kktix", "cityline", "ibon"];
-            for (let i = 0; i < special_site_list.length; i++) {
-                const site = special_site_list[i];
-                const match_url_1 = "." + site + ".com";
-                const match_url_2 = "/" + site + ".com";
-                //console.log(match_url);
-                if (homepage.value.indexOf(match_url_1) > 0 || homepage.value.indexOf(match_url_2) > 0) {
-                    special_site = site;
-                }
-            }
-            $('div[data-under]').addClass("disappear");
-            if (special_site.length) {
-                $('div[data-under="' + special_site + '"]').removeClass("disappear");
-            }
+        update_homepage_options();
+    }
+}
 
-            // for cityline.
-            if (homepage.value.indexOf("cityline.com") > 0) {
-                $("#webdriver_type").val("nodriver");
-            }
-            // for ibon.
-            if (homepage.value.indexOf(".ibon.com.tw") > 0) {
-                $("#webdriver_type").val("nodriver");
-            }
-        }
+function update_homepage_options() {
+    const special_site = ["kktix", "cityline", "ibon"].find(site =>
+        homepage.value.includes("." + site + ".com") ||
+        homepage.value.includes("/" + site + ".com")
+    );
+    $('div[data-under]').addClass("disappear");
+    if (special_site) {
+        $('div[data-under="' + special_site + '"]').removeClass("disappear");
     }
 }
 
 function homepage_onchange() {
+    if (homepage.value.includes("cityline.com") || homepage.value.includes(".ibon.com.tw")) {
+        webdriver_type.value = "nodriver";
+    }
     // for tixcraft.
     // PS: nodriver for tixcraft are not full support, ex: verify code, '/ticket/verify/'
     if (webdriver_type.value !== "playwright" && homepage.value.indexOf("tixcraft.com") > 0) {
@@ -748,8 +747,6 @@ var status_interval = setInterval(() => {
     update_system_time();
 }, 500);
 
-maxbot_version_api();
-
 run_button.addEventListener('click', maxbot_launch);
 save_button.addEventListener('click', maxbot_save);
 reset_button.addEventListener('click', maxbot_reset_api);
@@ -757,6 +754,18 @@ exit_button.addEventListener('click', maxbot_shutdown_api);
 pause_button.addEventListener('click', maxbot_pause_api);
 resume_button.addEventListener('click', maxbot_resume_api);
 ocr_captcha_use_public_server.addEventListener('change', checkUsePublicServer);
+
+homepage_site.addEventListener('change', () => {
+    if (!homepage.readOnly) {
+        customHomepage = homepage.value;
+    }
+    homepage.readOnly = Boolean(homepage_site.value);
+    homepage.value = homepage_site.value || customHomepage;
+    homepage_onchange();
+    if (!homepage.readOnly) {
+        homepage.focus();
+    }
+});
 
 const onchange_tag_list = ["input", "select", "textarea"];
 onchange_tag_list.forEach((tag) => {
@@ -766,8 +775,11 @@ onchange_tag_list.forEach((tag) => {
     });
 });
 
-homepage.addEventListener('keyup', check_unsaved_fields);
-homepage.addEventListener('change', homepage_onchange);
+homepage.addEventListener('input', check_unsaved_fields);
+homepage.addEventListener('change', () => {
+    homepage_onchange();
+    check_unsaved_fields();
+});
 
 let runMessageClearTimer;
 
@@ -782,5 +794,7 @@ function run_message(msg) {
 
 function home_tab_clicked() {
     console.log("clicked");
-    document.getElementById("homepage").focus();
+    homepage_site.focus();
 }
+maxbot_load_api();
+maxbot_version_api();

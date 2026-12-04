@@ -77,34 +77,24 @@
             <!-- tab 2 -->
             <div class="tab-pane fade" id="home-tab-pane" role="tabpanel" aria-labelledby="home-tab" tabindex="0">
                 <div class="row mb-3">
-                    <label for="homepage" class="col-sm-2 col-form-label">網址</label>
+                    <label for="homepage_site" class="col-sm-2 col-form-label">網址</label>
                     <div class="col-sm-10">
-                        <input class="form-control" id="homepage" value="" />
-                        <div class="accordion mt-1" id="accordionExample">
-                            <div class="accordion-item">
-                                <h2 class="accordion-header">
-                                    <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseSites" aria-expanded="true" aria-controls="collapseSites">
-                                        部份支援的網站清單
-                                    </button>
-                                </h2>
-                                <div id="collapseSites" class="accordion-collapse collapse">
-                                    <div class="accordion-body">
-                                        <ul>
-                                            <li>拓元</li>
-                                            <li>KKTIX</li>
-                                            <li>ibon</li>
-                                            <li>Fami</li>
-                                            <li>UND</li>
-                                            <li>年代</li>
-                                            <li>寬宏</li>
-                                            <li>cityline</li>
-                                            <li>hkticketing</li>
-                                            <li>urbtix</li>
-                                        </ul>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
+                        <select class="form-select" id="homepage_site">
+                            <optgroup label="部份支援的網站清單">
+                                <option value="https://tixcraft.com/">拓元</option>
+                                <option value="https://kktix.com/">KKTIX</option>
+                                <option value="https://ticket.ibon.com.tw/">ibon</option>
+                                <option value="https://www.famiticket.com.tw/">Fami</option>
+                                <option value="https://tickets.udnfunlife.com/application/utk01/utk0101_.aspx">UDN</option>
+                                <option value="https://ticket.com.tw/application/utk01/utk0101_.aspx">年代</option>
+                                <option value="https://kham.com.tw/">寬宏</option>
+                                <option value="https://www.cityline.com/Events.html">cityline</option>
+                                <option value="https://premier.hkticketing.com/">hkticketing</option>
+                                <option value="https://www.urbtix.hk/">urbtix</option>
+                            </optgroup>
+                            <option value="" selected>其他</option>
+                        </select>
+                        <input class="form-control mt-2" id="homepage" aria-label="自訂網址" placeholder="請輸入網址" />
                     </div>
                 </div>
                 <div class="row mb-3 disappear" data-under="kktix">
@@ -709,7 +699,7 @@
             </div>
         </div>
     </div>
-    <script src="settings.js"></script>
+    <script src="settings.js?rev=homepage-selector-2"></script>
 </body>
 
 </html>
