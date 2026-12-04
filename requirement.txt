@@ -11,6 +11,7 @@ Pillow
 playsound==1.2.2
 pyperclip
 selenium
+setuptools; python_version >= "3.12"
 tornado
 undetected-chromedriver
 urllib3

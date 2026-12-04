@@ -15,6 +15,7 @@ from typing import Optional
 import smtplib
 from email.mime.text import MIMEText
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import requests
 
@@ -24,6 +25,10 @@ CONST_CENTER = "center"
 CONST_RANDOM = "random"
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+
+def is_ticket_checkout(url):
+    path = urlsplit(url).path
+    return path == "/ticket/checkout" or path.startswith("/ticket/checkout/")
 
 def get_ip_address():
     gethostname = None

@@ -12,6 +12,8 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
+from util import is_ticket_checkout
+
 
 _KEYS = {Keys.ENTER: "Enter", Keys.CONTROL: "Control", Keys.COMMAND: "Meta"}
 
@@ -185,10 +187,11 @@ class PlaywrightDriver(_SearchContext):
         try:
             self._browser = self._playwright.chromium.launch(**options)
             self._context = self._browser.new_context(locale="zh-TW", no_viewport=True)
-            if not headless:
-                # Keep native dialogs open so the person using Chromium can respond.
-                # Page operations resume after the browser user closes the dialog.
-                self._context.on("dialog", lambda _dialog: None)
+            def handle_dialog(dialog):
+                if dialog.page is not None and not is_ticket_checkout(dialog.page.url):
+                    dialog.accept()
+
+            self._context.on("dialog", handle_dialog)
             self._context.set_default_timeout(1500)
             self._context.set_default_navigation_timeout(30_000)
             self._page = self._context.new_page()

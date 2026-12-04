@@ -21,8 +21,7 @@ from datetime import datetime
 
 import chromedriver_autoinstaller_max
 from selenium import webdriver
-from selenium.common.exceptions import (NoAlertPresentException,
-                                        NoSuchWindowException,
+from selenium.common.exceptions import (NoSuchWindowException,
                                         UnexpectedAlertPresentException,
                                         WebDriverException)
 from selenium.webdriver.chrome.service import Service
@@ -244,6 +243,38 @@ def get_chromedriver_path(webdriver_path):
         chromedriver_path = os.path.join(webdriver_path,"chromedriver.exe")
     return chromedriver_path
 
+def configure_native_dialogs(options):
+    options.unhandled_prompt_behavior = "ignore"
+    options.set_capability("webSocketUrl", True)
+
+
+def subscribe_native_dialogs(driver):
+    contexts = driver.browsing_context
+
+    def accept_dialog(event):
+        def find_page(contexts_on_page):
+            for context in contexts_on_page:
+                if context.context == event.context:
+                    return context
+                match = find_page(context.children or [])
+                if match is not None:
+                    return match
+            return None
+
+        try:
+            for page in contexts.get_tree():
+                source = find_page([page])
+                if source is None:
+                    continue
+                if page.url and source.url and not any(map(util.is_ticket_checkout, (page.url, source.url))):
+                    contexts.handle_user_prompt(event.context, accept=True)
+                break
+        except Exception as exc:
+            logger.debug("Unable to handle browser dialog: %s", exc)
+
+    contexts.add_event_handler("user_prompt_opened", accept_dialog)
+
+
 def get_chrome_options(webdriver_path, config_dict):
     chrome_options = webdriver.ChromeOptions()
     if config_dict["browser"]=="edge":
@@ -340,7 +371,7 @@ def get_chrome_options(webdriver_path, config_dict):
 
     chrome_options.page_load_strategy = 'eager'
     #chrome_options.page_load_strategy = 'none'
-    chrome_options.unhandled_prompt_behavior = "accept"
+    configure_native_dialogs(chrome_options)
 
     return chrome_options
 
@@ -404,7 +435,7 @@ def get_uc_options(uc, config_dict, webdriver_path):
     options = uc.ChromeOptions()
     options.page_load_strategy = 'eager'
     #options.page_load_strategy = 'none'
-    options.unhandled_prompt_behavior = "accept"
+    configure_native_dialogs(options)
     #print("strategy", options.page_load_strategy)
 
     is_log_performace = False
@@ -741,6 +772,7 @@ def get_driver_by_config(config_dict):
         try:
             from selenium.webdriver.firefox.options import Options
             options = Options()
+            configure_native_dialogs(options)
             if config_dict["advanced"]["headless"]:
                 options.add_argument('--headless')
                 #options.add_argument('--headless=new')
@@ -788,7 +820,9 @@ def get_driver_by_config(config_dict):
     if config_dict["browser"] == "safari":
         driver = None
         try:
-            driver = webdriver.Safari()
+            options = webdriver.SafariOptions()
+            options.unhandled_prompt_behavior = "ignore"
+            driver = webdriver.Safari(options=options)
         except Exception as exc:
             error_message = str(exc)
             #print(error_message)
@@ -800,6 +834,11 @@ def get_driver_by_config(config_dict):
     if driver is None:
         print("create web driver object fail @_@;")
     else:
+        if not isinstance(driver, PlaywrightDriver) and driver.capabilities.get("webSocketUrl"):
+            try:
+                subscribe_native_dialogs(driver)
+            except Exception as exc:
+                logger.warning("Browser dialogs require manual handling: %s", exc)
         try:
             NETWORK_BLOCKED_URLS = []
 
@@ -1923,14 +1962,6 @@ def fill_common_verify_form(driver, config_dict, inferred_answer_string, fail_li
                     if show_debug_message:
                         print("sent password by bot:", inferred_answer_string, " at #", len(fail_list))
 
-                if is_answer_sent:
-                    for i in range(3):
-                        time.sleep(0.1)
-                        alert_ret = check_pop_alert(driver)
-                        if alert_ret:
-                            if show_debug_message:
-                                print("press accept button at time #", i+1)
-                            break
             else:
                 # no answer to fill.
                 if len(inputed_value_1)==0:
@@ -5773,51 +5804,6 @@ def play_sound_while_ordering(config_dict):
     app_root = util.get_app_root()
     captcha_sound_filename = os.path.join(app_root, config_dict["advanced"]["play_sound"]["filename"].strip())
     util.play_mp3_async(captcha_sound_filename)
-
-# purpose: check alert poped.
-# PS: current version not enable...
-def check_pop_alert(driver):
-    is_alert_popup = False
-
-    # https://stackoverflow.com/questions/57481723/is-there-a-change-in-the-handling-of-unhandled-alert-in-chromedriver-and-chrome
-    default_close_alert_text = [""]
-    if len(default_close_alert_text) > 0:
-        try:
-            alert = None
-            if not driver is None:
-                #alert = driver.switch_to.alert
-                alert = WebDriverWait(driver, 0.2).until(EC.alert_is_present())
-            if not alert is None:
-                alert_text = str(alert.text)
-                if not alert_text is None:
-                    is_match_auto_close_text = False
-                    for txt in default_close_alert_text:
-                        if len(txt) > 0:
-                            if txt in alert.text:
-                                is_match_auto_close_text = True
-                        else:
-                            is_match_auto_close_text = True
-                    #print("is_match_auto_close_text:", is_match_auto_close_text)
-                    #print("alert3 text:", alert.text)
-
-                    if is_match_auto_close_text:
-                        alert.accept()
-                        print("alert3 accepted")
-
-                    is_alert_popup = True
-            else:
-                print("alert3 not detected")
-        except NoAlertPresentException as exc1:
-            #logger.error('NoAlertPresentException for alert')
-            pass
-        except NoSuchWindowException:
-            pass
-        except Exception as exc:
-            #logger.error('Exception2 for alert')
-            #logger.error(exc, exc_info=True)
-            pass
-
-    return is_alert_popup
 
 def list_all_cookies(driver):
     cookies_dict = {}
@@ -10903,19 +10889,8 @@ def get_current_url(driver):
                     driver.quit()
                     sys.exit()
 
-    except UnexpectedAlertPresentException as exc1:
-        print('UnexpectedAlertPresentException at this url:', url )
-        # PS: do nothing...
-        # PS: current chrome-driver + chrome call current_url cause alert/prompt dialog disappear!
-        # raise exception at selenium/webdriver/remote/errorhandler.py
-        # after dialog disappear new excpetion: unhandled inspector error: Not attached to an active page
-        is_pass_alert = False
-        is_pass_alert = True
-        if is_pass_alert:
-            try:
-                driver.switch_to.alert.accept()
-            except Exception as exc:
-                pass
+    except UnexpectedAlertPresentException:
+        return "", False
 
     except Exception as exc:
         logger.error('Maxbot URL Exception')

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #encoding=utf-8
 import argparse
+import asyncio
 import base64
 import json
 import logging
@@ -23,6 +24,7 @@ from typing import Optional
 import nodriver as uc
 from nodriver import cdp
 from nodriver.core.config import Config
+from nodriver.core.connection import ProtocolException
 from urllib3.exceptions import InsecureRequestWarning
 
 import util
@@ -1081,9 +1083,71 @@ async def nodriver_ticketmaster_promo(tab, config_dict, fail_list):
     question_selector = '#promoBox'
     return nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, question_selector)
 
-async def nodriver_tixcraft_verify(tab, config_dict, fail_list):
-    question_selector = '.zone-verify'
-    return nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, question_selector)
+def reset_tixcraft_verify(state):
+    state.clear()
+
+
+async def nodriver_tixcraft_verify(tab, url, config_dict, state):
+    if state and (state["tab"] is not tab or state["url"] != url):
+        reset_tixcraft_verify(state)
+
+    if state.get("pending"):
+        return
+
+    user_guess_string = config_dict["advanced"]["user_guess_string"]
+    formatted_answers = util.format_config_keyword_for_json(user_guess_string)
+    try:
+        answers = json.loads(f"[{formatted_answers}]")
+    except json.JSONDecodeError:
+        return
+
+    attempted = state.get("attempted", ())
+    answer = next(
+        (item for item in answers if isinstance(item, str) and item.strip() and item not in attempted),
+        None,
+    )
+    if answer is None:
+        return
+
+    if not state:
+        state.update(tab=tab, url=url, attempted=[], pending=False)
+
+    previous_answer = state["attempted"][-1] if state["attempted"] else ""
+    try:
+        field = await tab.query_selector("#form-ticket-verify input[name='checkCode']")
+        if field is None:
+            return
+
+        state["attempted"].append(answer)
+        state["pending"] = True
+        submitted = await field.apply(f"""function (element) {{
+            if (!element.isConnected || !element.form || element.disabled || element.readOnly) return false;
+            if (element.value !== "" && element.value !== {json.dumps(previous_answer)}
+                && element.value !== {json.dumps(answer)}) return false;
+            const previousValue = element.value;
+            element.value = {json.dumps(answer)};
+            if (!element.form.checkValidity()) {{
+                element.value = previousValue;
+                return false;
+            }}
+            element.dispatchEvent(new Event("input", {{ bubbles: true }}));
+            element.form.requestSubmit();
+            return true;
+        }}""")
+        if submitted is False:
+            state["attempted"].pop()
+            state["pending"] = False
+    except ProtocolException as exc:
+        if exc.message == "Could not find node with given id":
+            if state["pending"]:
+                state["attempted"].pop()
+                state["pending"] = False
+            await asyncio.sleep(0.1)
+        elif config_dict["advanced"]["verbose"]:
+            print("Unable to submit Tixcraft verification answer:", exc)
+    except Exception as exc:
+        if config_dict["advanced"]["verbose"]:
+            print("Unable to submit Tixcraft verification answer:", exc)
 
 async def nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, question_selector):
     show_debug_message = True       # debug.
@@ -1122,12 +1186,49 @@ async def nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, questi
 
     return fail_list
 
-async def nodriver_tixcraft_ticket_main(tab, config_dict, ocr, Captcha_Browser, domain_name):
-    await nodriver_check_checkbox(tab, '#TicketForm_agree:not(:checked)')
+async def accept_native_dialog(event, tab):
+    if not event.url or util.is_ticket_checkout(event.url) or util.is_ticket_checkout(tab.url or ""):
+        return
 
-async def nodirver_tixcraft_verify(tab, config_dict, fail_list):
-    question_selector = '.zone-verify'
-    return await nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, question_selector)
+    try:
+        await tab.send(cdp.page.handle_java_script_dialog(accept=True))
+    except ProtocolException as exc:
+        if exc.message != "No dialog is showing":
+            logging.warning("Unable to accept browser dialog: %s", exc)
+            return
+    state = globals().get("tixcraft_dict", {}).get("verify_state", {})
+    if event.type_ == cdp.page.DialogType.ALERT and state.get("tab") is tab and state.get("url") == event.url:
+        state["pending"] = False
+
+
+async def enable_native_dialogs(tab):
+    tab.add_handler(cdp.page.JavascriptDialogOpening, accept_native_dialog)
+    await tab.send(cdp.page.enable())
+    await tab.send(cdp.page.add_script_to_evaluate_on_new_document(
+        source=r"""(() => {
+            if (window.top !== window || location.hostname !== "tixcraft.com"
+                || !location.pathname.startsWith("/ticket/verify/")) return;
+
+            const installed = Symbol.for("maxbot.tixcraft.verify.confirm");
+            if (window[installed]) return;
+            window[installed] = true;
+
+            const nativeConfirm = window.confirm;
+            window.confirm = function (message) {
+                if (/驗證碼正確[，,]?\s*請按確認到下一頁/.test(String(message))) return true;
+                return Reflect.apply(nativeConfirm, this, arguments);
+            };
+        })();""",
+        run_immediately=True,
+    ))
+
+
+async def nodriver_tixcraft_ticket_main(tab, config_dict, ocr, Captcha_Browser, domain_name):
+    try:
+        await tab.evaluate("document.querySelector('#TicketForm_agree:not(:checked)')?.click()")
+    except ProtocolException as exc:
+        if config_dict["advanced"]["verbose"]:
+            print("Unable to check Tixcraft ticket agreement:", exc)
 
 async def nodriver_tixcraft_input_check_code(tab, config_dict, fail_list, question_selector):
     answer_list = []
@@ -1162,7 +1263,7 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
     global tixcraft_dict
     if not 'tixcraft_dict' in globals():
         tixcraft_dict = {}
-        tixcraft_dict["fail_list"]=[]
+        tixcraft_dict["verify_state"] = {}
         tixcraft_dict["fail_promo_list"]=[]
         tixcraft_dict["start_time"]=None
         tixcraft_dict["done_time"]=None
@@ -1239,12 +1340,9 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
         pass
 
     if '/ticket/verify/' in url:
-        # TODO:
-        #tixcraft_dict["fail_list"] = tixcraft_verify(driver, config_dict, tixcraft_dict["fail_list"])
-        #tixcraft_dict["fail_list"] = await nodirver_tixcraft_verify(tab, config_dict, tixcraft_dict["fail_list"])
-        pass
+        await nodriver_tixcraft_verify(tab, url, config_dict, tixcraft_dict["verify_state"])
     else:
-        tixcraft_dict["fail_list"] = []
+        reset_tixcraft_verify(tixcraft_dict["verify_state"])
 
     # main app, to select ticket number.
     if '/ticket/ticket/' in url:
@@ -3020,12 +3118,14 @@ async def main(args):
         driver = await uc.start(conf)
         if not driver is None:
             tab = driver.main_tab
+            await enable_native_dialogs(tab)
             await tab.send(cdp.page.add_script_to_evaluate_on_new_document(source="""
                 Element.prototype._as = Element.prototype.attachShadow;
                 Element.prototype.attachShadow = function (params) {
                     return this._as({mode: "open"})
                 };"""))
             tab = await nodriver_goto_homepage(driver, config_dict)
+            await enable_native_dialogs(tab)
             tab = await nodrver_block_urls(tab, config_dict)
             if not config_dict["advanced"]["headless"]:
                 await nodriver_resize_window(driver, config_dict)
@@ -3074,6 +3174,7 @@ async def main(args):
             url, is_quit_bot, reset_act_tab = await nodriver_current_url(driver, tab)
             if not reset_act_tab is None:
                 tab = reset_act_tab
+                await enable_native_dialogs(tab)
             #print("act_tab url:", url)
 
         if is_quit_bot:

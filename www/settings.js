@@ -692,11 +692,6 @@ function homepage_onchange() {
     if (homepage.value.includes("cityline.com") || homepage.value.includes(".ibon.com.tw")) {
         webdriver_type.value = "nodriver";
     }
-    // for tixcraft.
-    // PS: nodriver for tixcraft are not full support, ex: verify code, '/ticket/verify/'
-    if (webdriver_type.value !== "playwright" && homepage.value.indexOf("tixcraft.com") > 0) {
-        $("#webdriver_type").val("undetected_chromedriver");
-    }
 }
 
 
