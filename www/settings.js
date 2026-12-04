@@ -138,6 +138,7 @@ function load_settins_to_form(settings) {
         // advanced
         browser.value = settings.browser;
         webdriver_type.value = settings.webdriver_type;
+        apply_kktix_webdriver();
 
         play_ticket_sound.checked = settings.advanced.play_sound.ticket;
         play_order_sound.checked = settings.advanced.play_sound.order;
@@ -320,7 +321,7 @@ function message_old(msg) {
 function maxbot_launch() {
     run_message("啟動 MaxBot 主程式中...");
     save_changes_to_dict(true);
-    maxbot_save_api(maxbot_run_api());
+    maxbot_save_api(maxbot_run_api);
 }
 
 function maxbot_run_api() {
@@ -513,7 +514,7 @@ function maxbot_save_api(callback) {
             .done(function(data) {
                 //alert( "second success" );
                 check_unsaved_fields();
-                if (callback) callback;
+                if (callback) callback();
             })
             .fail(function() {
                 //alert( "error" );
@@ -671,7 +672,23 @@ function update_homepage_options() {
     }
 }
 
+function apply_kktix_webdriver() {
+    if (webdriver_type.value !== "playwright") {
+        return;
+    }
+    let hostname;
+    try {
+        hostname = new URL(homepage.value).hostname;
+    } catch {
+        return;
+    }
+    if (/(^|\.)kktix\.(com|cc)\.?$/.test(hostname)) {
+        webdriver_type.value = "nodriver";
+    }
+}
+
 function homepage_onchange() {
+    apply_kktix_webdriver();
     if (homepage.value.includes("cityline.com") || homepage.value.includes(".ibon.com.tw")) {
         webdriver_type.value = "nodriver";
     }
@@ -768,6 +785,7 @@ homepage_site.addEventListener('change', () => {
 });
 
 const onchange_tag_list = ["input", "select", "textarea"];
+webdriver_type.addEventListener('change', apply_kktix_webdriver);
 onchange_tag_list.forEach((tag) => {
     const input_items = document.querySelectorAll(tag);
     input_items.forEach((userItem) => {

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import threading
 import time
 import webbrowser
 from datetime import datetime
+from urllib.parse import urlsplit
 from typing import (Any, Awaitable, Callable, Dict, Generator, Iterable, List,
                     Optional, Tuple, Type, TypeVar, Union, cast, overload)
 
@@ -45,6 +47,7 @@ CONST_WEBDRIVER_TYPE_SELENIUM = "selenium"
 CONST_WEBDRIVER_TYPE_UC = "undetected_chromedriver"
 CONST_WEBDRIVER_TYPE_DP = "DrissionPage"
 CONST_WEBDRIVER_TYPE_NODRIVER = "nodriver"
+CONST_WEBDRIVER_TYPE_PLAYWRIGHT = "playwright"
 
 CONST_SUPPORTED_SITES = ["https://kktix.com"
     ,"https://tixcraft.com (拓元)"
@@ -488,6 +491,14 @@ class SaveJsonHandler(tornado.web.RequestHandler):
             # due to shadow-root.
             if ".ibon.com.tw" in config_dict["homepage"]:
                 config_dict["webdriver_type"] = CONST_WEBDRIVER_TYPE_NODRIVER
+
+            if config_dict["webdriver_type"] == CONST_WEBDRIVER_TYPE_PLAYWRIGHT:
+                try:
+                    hostname = urlsplit(config_dict["homepage"]).hostname or ""
+                except ValueError:
+                    hostname = ""
+                if re.search(r"(^|\.)kktix\.(com|cc)\.?$", hostname):
+                    config_dict["webdriver_type"] = CONST_WEBDRIVER_TYPE_NODRIVER
 
             util.save_json(config_dict, config_filepath)
 
