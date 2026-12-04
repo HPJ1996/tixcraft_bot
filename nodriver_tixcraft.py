@@ -1171,6 +1171,7 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
         tixcraft_dict["area_retry_count"]=0
         tixcraft_dict["played_sound_ticket"] = False
         tixcraft_dict["played_sound_order"] = False
+        tixcraft_dict["last_sent_minute"] = None
 
     await nodriver_tixcraft_home_close_window(tab)
 
@@ -2634,7 +2635,20 @@ def get_extension_config(config_dict):
     browser_args = get_nodriver_browser_args()
     if len(config_dict["advanced"]["proxy_server_port"]) > 2:
         browser_args.append('--proxy-server=%s' % config_dict["advanced"]["proxy_server_port"])
-    conf = Config(browser_args=browser_args, no_sandbox=no_sandbox, headless=config_dict["advanced"]["headless"])
+    browser = config_dict.get("browser")
+    browser_executable_path = None
+    if browser in ("brave", "brave-beta"):
+        browser_executable_path = (
+            util.get_brave_bin_path() if browser == "brave" else util.get_brave_beta_bin_path()
+        )
+        if not os.path.isfile(browser_executable_path):
+            raise FileNotFoundError(f"{browser} executable not found: {browser_executable_path}")
+    conf = Config(
+        browser_args=browser_args,
+        browser_executable_path=browser_executable_path,
+        no_sandbox=no_sandbox,
+        headless=config_dict["advanced"]["headless"],
+    )
     if config_dict["advanced"]["chrome_extension"]:
         ext = get_maxbot_extension_path(CONST_MAXBOT_EXTENSION_NAME)
         if len(ext) > 0:
@@ -2701,8 +2715,7 @@ async def nodrver_block_urls(tab, config_dict):
         NETWORK_BLOCKED_URLS.append('*.fbcdn.net/*')
 
     await tab.send(cdp.network.enable())
-    # set_blocked_ur_ls is author's typo..., waiting author to chagne.
-    await tab.send(cdp.network.set_blocked_ur_ls(NETWORK_BLOCKED_URLS))
+    await tab.send(cdp.network.set_blocked_ur_ls(urls=NETWORK_BLOCKED_URLS))
     return tab
 
 async def nodriver_resize_window(driver, config_dict):
@@ -2749,17 +2762,15 @@ async def nodriver_current_url(driver, tab):
     last_active_tab = None
 
     driver_info = await driver._get_targets()
-    if not tab.target in driver_info:
+    targets_by_id = {target.target_id: target for target in driver_info}
+    if tab.target.target_id not in targets_by_id:
         print("tab may closed by user before, or popup confirm dialog.")
         tab = None
         await driver
         try:
             for i, each_tab in enumerate(driver):
-                target_info = each_tab.target.to_json()
-                target_url = ""
-                if target_info:
-                    if "url" in target_info:
-                        target_url = target_info["url"]
+                target_info = targets_by_id.get(each_tab.target.target_id, each_tab.target)
+                target_url = target_info.url
                 if len(target_url) > 4:
                     if target_url[:4]=="http" or target_url == "about:blank":
                         print("found tab url:", target_url)
@@ -2777,11 +2788,8 @@ async def nodriver_current_url(driver, tab):
 
     if tab:
         try:
-            target_info = tab.target.to_json()
-            if target_info:
-                if "url" in target_info:
-                    url = target_info["url"]
-            #url = await tab.evaluate('window.location.href')
+            target_info = targets_by_id.get(tab.target.target_id, tab.target)
+            url = target_info.url
         except Exception as exc:
             print(exc)
             str_exc = ""
