@@ -50,7 +50,7 @@ function tixcraft_area_list_keyword(area_keyword_array, area_order_mode) {
                 matched_block.push($(this));
             });
             target_area = get_target_item_with_order(area_order_mode, matched_block);
-            if (target_area.length) {
+            if (target_area && target_area.length) {
                 console.log("match keyword:" + area_keyword_array[i]);
                 break;
             }
