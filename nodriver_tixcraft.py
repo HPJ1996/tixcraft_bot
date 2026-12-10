@@ -1391,21 +1391,20 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
 
     return is_quit_bot
 
-async def nodriver_kham_fill_login(tab, config_dict):
+async def nodriver_fill_saved_login(tab, config_dict, site, account_selector, password_selector, submit_selector=""):
     advanced = config_dict["advanced"]
-    account = advanced["kham_account"].strip()
+    account = advanced.get(f"{site}_account", "").strip()
     if not account:
         return
 
-    password = advanced.get("kham_password_plaintext", "").strip()
+    password = advanced.get(f"{site}_password_plaintext", "").strip()
     if not password:
-        password = util.decrypt_me(advanced.get("kham_password", ""))
+        password = util.decrypt_me(advanced.get(f"{site}_password", ""))
 
     expression = """
-        ((account, password) => {
-            const accountField = document.querySelector('input#ACCOUNT');
-            const passwordField = accountField?.closest('table.login')
-                ?.querySelector('input[type="password"]');
+        ((account, password, accountSelector, passwordSelector, submitSelector) => {
+            const accountField = document.querySelector(accountSelector);
+            const passwordField = document.querySelector(passwordSelector);
             const fill = (field, value) => {
                 if (value && field?.getClientRects().length &&
                     getComputedStyle(field).visibility === 'visible' &&
@@ -1413,12 +1412,17 @@ async def nodriver_kham_fill_login(tab, config_dict):
                     field.value = value;
                     field.dispatchEvent(new Event('input', { bubbles: true }));
                     field.dispatchEvent(new Event('change', { bubbles: true }));
+                    return field.value === value;
                 }
+                return false;
             };
             fill(accountField, account);
-            if (accountField?.value === account) fill(passwordField, password);
-        })(%s, %s)
-    """ % (json.dumps(account), json.dumps(password))
+            if (accountField?.value !== account || !fill(passwordField, password) || !submitSelector) return;
+            const submit = document.querySelector(submitSelector);
+            if (submit?.getClientRects().length && getComputedStyle(submit).visibility === 'visible' &&
+                !submit.matches(':disabled, [aria-disabled="true"]')) submit.click();
+        })(...%s)
+    """ % json.dumps([account, password, account_selector, password_selector, submit_selector])
     try:
         await tab.evaluate(expression)
     except Exception:
@@ -1524,11 +1528,12 @@ async def nodriver_kham_prepare_cart(tab, ticket_number, ocr, verbose=False):
             if (!form || form.dataset.maxbotCaptchaPending ||
                 Array.from(document.querySelectorAll('.ui-dialog')).some(visible)) return false;
 
-            const quantity = Array.from(form.querySelectorAll(
+            const quantities = Array.from(form.querySelectorAll(
                 'input#AMOUNT, select#AMOUNT, input[name$="$AMOUNT"], select[name$="$AMOUNT"], ' +
                 '.qty-select input[type="text"], .qty-select input[type="number"], .qty-select select'
-            )).find(field => visible(field) && !field.matches(':disabled, [readonly], [aria-disabled="true"]'));
-            if (!quantity) return false;
+            )).filter(field => visible(field) && !field.matches(':disabled, [readonly], [aria-disabled="true"]'));
+            if (quantities.length !== 1) return false;
+            const [quantity] = quantities;
 
             if (quantity.value !== count) {
                 if (submit) return false;
@@ -1570,38 +1575,64 @@ async def nodriver_kham_prepare_cart(tab, ticket_number, ocr, verbose=False):
             print("Kham cart preparation failed:", type(exc).__name__)
 
 
-async def nodriver_kham_select_row(tab, config_dict, select_area=False):
+async def nodriver_kham_open_date_selection(tab):
+    try:
+        await tab.evaluate(util.KHAM_OPEN_DATE_SELECTION_SCRIPT)
+    except Exception:
+        # Clicking the button may navigate away before evaluation returns.
+        pass
+
+
+async def nodriver_select_ticket_row(tab, config_dict, page):
+    select_area = page in ("kham_area", "urbtix_area")
     settings = config_dict["area_auto_select" if select_area else "date_auto_select"]
     if not settings["enable"]:
         return
 
     script = r"""
-        ((selectArea, target) => {
+        ((page, target) => {
+            const selectArea = page === 'kham_area' || page === 'urbtix_area';
+            const kham = page.startsWith('kham_');
             const visible = element => element?.getClientRects().length &&
                 getComputedStyle(element).visibility === 'visible';
             if (Array.from(document.querySelectorAll('.popoutBG, .ui-dialog')).some(visible)) return '[]';
 
-            const selector = selectArea
-                ? 'table#salesTable > tbody > tr, table.eventTABLE > tbody > tr'
-                : 'table.eventTABLE > tbody > tr';
+            const [selector, actionSelector] = {
+                kham_area: ['table#salesTable > tbody > tr, table.eventTABLE > tbody > tr',
+                    'button.red[onclick], a[href*="UTK0204_" i], a[href*="UTK0205_" i], a[onclick*="doLink("]'],
+                kham_date: ['table.eventTABLE > tbody > tr',
+                    'button.red[onclick*="doLink("], button.red[onclick*="VipSellCheck("], ' +
+                    'button.red[onclick*="UTK0204_.aspx?" i], button.red[onclick*="UTK0201_000.aspx?" i], ' +
+                    'button.red[onclick*="UTK0202_.aspx?" i]'],
+                fami_date: ['.session__list > tbody > tr', 'button'],
+                urbtix_date: ['div.conent-wrapper > div.list-wrapper > ul', 'div.buy-icon'],
+                urbtix_area: ['div.area-list > div.area-wrapper', '.area-info']
+            }[page];
+            if (page === 'urbtix_area' && document.querySelector('div.area-list .area-info.selected')) return '[]';
             const candidates = Array.from(document.querySelectorAll(selector)).flatMap((row, index) => {
                 if (!visible(row) || row.matches('.Soldout, .soldout, [aria-disabled="true"]')) return [];
 
-                const price = row.cells[2];
-                if (!selectArea && price?.querySelector('s, del, font[color="lightblue"]')) {
+                const price = row.cells?.[2];
+                let priceText = price?.innerText.trim();
+                if (kham && !selectArea && price?.querySelector('s, del, font[color="lightblue"]')) {
                     const availablePrice = price.cloneNode(true);
                     availablePrice.querySelectorAll('s, del, font[color="lightblue"]').forEach(node => node.remove());
-                    if (!/\d/.test(availablePrice.textContent)) return [];
+                    priceText = availablePrice.textContent.trim();
+                    if (!/\d/.test(priceText)) return [];
                 }
 
-                const actionSelector = selectArea
-                    ? 'button.red[onclick], a[href*="UTK0204_" i], a[href*="UTK0205_" i], a[onclick*="doLink("]'
-                    : 'button.red[onclick*="doLink("], button.red[onclick*="VipSellCheck("]';
-                const action = row.querySelector(actionSelector) ??
+                const control = row.querySelector(actionSelector);
+                const action = (page === 'urbtix_area' && control ? row : control) ??
                     (selectArea && row.matches('#salesTable tr.status_tr, tr[onclick*="doLink("]') ? row : null);
                 if (!visible(action) || action.matches(':disabled, .disabled, [aria-disabled="true"]')) return [];
+                if (page === 'fami_date' && !/立即購買|立即購票|立即訂購/.test(action.innerText)) return [];
 
-                const text = Array.from(row.cells, cell => cell.innerText.trim()).join(' ').trim();
+                const text = row.cells
+                    ? Array.from(row.cells, cell => kham && !selectArea && cell === price
+                        ? priceText : cell.innerText.trim()).join(' ').trim()
+                    : row.innerText.trim();
+                if (page === 'urbtix_area' && (/售罄|售完/.test(text) ||
+                    row.querySelector('.area-info.disabled, [aria-disabled="true"]'))) return [];
                 const stock = row.closest('#salesTable') ? row.cells[row.cells.length - 1]?.innerText.trim() : '';
                 return [{index, text, stock, action}];
             });
@@ -1609,15 +1640,15 @@ async def nodriver_kham_select_row(tab, config_dict, select_area=False):
                 return JSON.stringify(candidates.map(({index, text, stock}) => ({index, text, stock})));
             }
             const match = candidates.find(row => row.index === target.index && row.text === target.text);
-            if (!match || Date.now() - Number(document.body.dataset.maxbotKhamRowClick || 0) < 2000) return false;
-            document.body.dataset.maxbotKhamRowClick = Date.now();
+            if (!match || Date.now() - Number(document.body.dataset.maxbotTicketRowClick || 0) < 2000) return false;
+            document.body.dataset.maxbotTicketRowClick = Date.now();
             match.action.click();
             return true;
         })(%s, %s)
     """
-    area_arg = json.dumps(select_area)
+    page_arg = json.dumps(page)
     try:
-        result = await tab.evaluate(script % (area_arg, "null"))
+        result = await tab.evaluate(script % (page_arg, "null"))
         if not isinstance(result, str):
             return
         rows = [
@@ -1638,11 +1669,38 @@ async def nodriver_kham_select_row(tab, config_dict, select_area=False):
             ]
             target = util.get_target_item_from_matched_list(matched, settings["mode"])
             if target is not None:
-                await tab.evaluate(script % (area_arg, json.dumps(target)))
+                await tab.evaluate(script % (page_arg, json.dumps(target)))
                 break
     except Exception as exc:
         if config_dict["advanced"]["verbose"]:
-            print("Kham row selection failed:", type(exc).__name__)
+            print("Ticket row selection failed:", page, type(exc).__name__)
+
+
+async def nodriver_urbtix_performance(tab, config_dict):
+    if not config_dict["area_auto_select"]["enable"]:
+        return
+    await nodriver_select_ticket_row(tab, config_dict, "urbtix_area")
+    count = config_dict["ticket_number"]
+    if count < 1:
+        return
+    try:
+        await tab.evaluate("""
+            (count => {
+                const selected = document.querySelector('div.area-list .area-info.selected');
+                const inputs = Array.from(document.querySelectorAll('input.ticket-count'))
+                    .filter(input => input.getClientRects().length && !input.matches(':disabled, [readonly]'));
+                if (!selected || inputs.length !== 1) return;
+                const [input] = inputs;
+                if (input.value !== '0' && input.value !== '') return;
+                if (input.max && Number(input.max) < count) return;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(count));
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            })(%s)
+        """ % json.dumps(count))
+    except Exception as exc:
+        if config_dict["advanced"]["verbose"]:
+            print("URBTIX ticket quantity failed:", type(exc).__name__)
 
 
 async def nodriver_ticketplus_account_sign_in(tab, config_dict):
@@ -3490,9 +3548,16 @@ async def main(args):
         if tixcraft_family:
             is_quit_bot = await nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser)
 
-        if 'famiticket.com' in url:
-            #fami_dict = famiticket_main(driver, url, config_dict, fami_dict)
-            pass
+        page_url = urllib.parse.urlsplit(url)
+        hostname = page_url.hostname or ""
+        path = page_url.path.lower()
+        if hostname in ('famiticket.com.tw', 'www.famiticket.com.tw'):
+            if path == '/home/user/signin':
+                await nodriver_fill_saved_login(tab, config_dict, "fami", "#usr_act", "#usr_pwd")
+            elif path.startswith('/sales/home/index/'):
+                await nodriver_select_ticket_row(tab, config_dict, "fami_date")
+            elif path.startswith('/home/activity/info/') and config_dict["date_auto_select"]["enable"]:
+                await nodriver_press_button(tab, '#buyWaiting')
 
         if 'ibon.com' in url:
             await nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser)
@@ -3501,22 +3566,33 @@ async def main(args):
             kham_url = urllib.parse.urlsplit(url)
             if kham_url.hostname in ('kham.com.tw', 'www.kham.com.tw'):
                 if kham_url.path.lower() == '/application/utk13/utk1306_.aspx':
-                    await nodriver_kham_fill_login(tab, config_dict)
+                    await nodriver_fill_saved_login(
+                        tab, config_dict, "kham", "input#ACCOUNT", 'table.login input[type="password"]'
+                    )
                     await nodriver_kham_fill_captcha(
                         tab, ocr, auto_submit=config_dict["ocr_captcha"]["force_submit"],
                         verbose=config_dict["advanced"]["verbose"]
                     )
+                elif kham_url.path.lower() == '/application/utk02/utk0201_.aspx':
+                    if config_dict["date_auto_select"]["enable"]:
+                        await nodriver_kham_open_date_selection(tab)
                 elif kham_url.path.lower() == '/application/utk02/utk0201_00.aspx':
                     try:
                         modal_open = await tab.evaluate(util.kham_presale_fill_expression(config_dict))
                         if modal_open is not True:
-                            await nodriver_kham_select_row(tab, config_dict)
+                            await nodriver_select_ticket_row(tab, config_dict, "kham_date")
                     except Exception:
                         # The page may navigate while the expression is being evaluated.
                         pass
-                elif kham_url.path.lower() == '/application/utk02/utk0201_000.aspx':
-                    await nodriver_kham_select_row(tab, config_dict, select_area=True)
-                elif kham_url.path.lower() == '/application/utk02/utk0201_001.aspx':
+                elif kham_url.path.lower() in (
+                    '/application/utk02/utk0201_000.aspx',
+                    '/application/utk02/utk0204_.aspx',
+                ):
+                    await nodriver_select_ticket_row(tab, config_dict, "kham_area")
+                elif kham_url.path.lower() in (
+                    '/application/utk02/utk0201_001.aspx',
+                    '/application/utk02/utk0202_.aspx',
+                ):
                     await nodriver_kham_prepare_cart(
                         tab, config_dict["ticket_number"], ocr, verbose=config_dict["advanced"]["verbose"]
                     )
@@ -3526,23 +3602,29 @@ async def main(args):
         if 'ticketplus.com' in url:
             await nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser)
 
-        if 'urbtix.hk' in url:
-            #urbtix_main(driver, url, config_dict)
-            pass
+        if hostname in ('urbtix.hk', 'www.urbtix.hk'):
+            if path.rstrip('/') == '/member-login':
+                await nodriver_fill_saved_login(
+                    tab, config_dict, "urbtix", 'input[name="loginId"]', 'input[name="password"]', '.login-button'
+                )
+            elif path.startswith('/event-detail/'):
+                await nodriver_select_ticket_row(tab, config_dict, "urbtix_date")
+            elif path.rstrip('/') == '/performance-detail':
+                await nodriver_urbtix_performance(tab, config_dict)
+
+        if hostname in ('ticket.com.tw', 'www.ticket.com.tw') and path == '/application/utk13/utk1306_.aspx':
+            await nodriver_fill_saved_login(tab, config_dict, "ticket", 'input[cname="帳號"]', 'input[cname="密碼"]')
 
         if 'cityline.com' in url:
             tab = await nodriver_cityline_main(driver, tab, url, config_dict)
 
-        softix_family = False
-        if 'hkticketing.com' in url:
-            softix_family = True
-        if 'galaxymacau.com' in url:
-            softix_family = True
-        if 'ticketek.com' in url:
-            softix_family = True
-        if softix_family:
-            #softix_powerweb_main(driver, url, config_dict)
-            pass
+        if hostname == 'hkticketing.com' or hostname.endswith('.hkticketing.com'):
+            if path in ('/secure/showlogin.aspx', '/membership/login.aspx'):
+                await nodriver_fill_saved_login(
+                    tab, config_dict, "hkticketing",
+                    'div#myTick2Col div.loginContentContainer input.borInput:not([type="password"])',
+                    'div.loginContentContainer input[type="password"]'
+                )
 
         # for facebook
         facebook_login_url = 'https://www.facebook.com/login.php?'

@@ -1404,6 +1404,21 @@ def get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLI
     return local_array + online_array
 
 
+KHAM_OPEN_DATE_SELECTION_SCRIPT = """
+    (() => {
+        const button = document.querySelector('button#GO_BUY[onclick*="doGoBuy("]');
+        const visible = element => element?.getClientRects().length &&
+            getComputedStyle(element).visibility === 'visible';
+        if (!visible(button) || button.matches(':disabled, .disabled, [aria-disabled="true"]') ||
+            button.dataset.maxbotClicked ||
+            Array.from(document.querySelectorAll('.ui-dialog, .popoutBG')).some(visible)) return;
+
+        button.dataset.maxbotClicked = 'true';
+        button.click();
+    })()
+"""
+
+
 def kham_presale_fill_expression(config_dict):
     answers = get_answer_list_from_user_guess_string(config_dict)
     code = next((answer.strip() for answer in answers

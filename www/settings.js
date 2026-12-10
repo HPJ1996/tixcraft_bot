@@ -12,8 +12,10 @@ const homepage_site = document.querySelector('#homepage_site');
 let customHomepage = '';
 const ticket_number = document.querySelector('#ticket_number');
 const refresh_datetime = document.querySelector('#refresh_datetime');
+const date_auto_select_enable = document.querySelector('#date_auto_select_enable');
 const date_select_mode = document.querySelector('#date_select_mode');
 const date_keyword = document.querySelector('#date_keyword');
+const area_auto_select_enable = document.querySelector('#area_auto_select_enable');
 const area_select_mode = document.querySelector('#area_select_mode');
 const area_keyword = document.querySelector('#area_keyword');
 const keyword_exclude = document.querySelector('#keyword_exclude');
@@ -121,12 +123,14 @@ function load_settins_to_form(settings) {
         update_homepage_options();
         ticket_number.value = settings.ticket_number;
         refresh_datetime.value = settings.refresh_datetime;
+        date_auto_select_enable.checked = settings.date_auto_select.enable ?? true;
         date_select_mode.value = settings.date_auto_select.mode;
         date_keyword.value = settings.date_auto_select.date_keyword;
         if (date_keyword.value == '""') {
             date_keyword.value = '';
         }
 
+        area_auto_select_enable.checked = settings.area_auto_select.enable ?? true;
         area_select_mode.value = settings.area_auto_select.mode;
         area_keyword.value = settings.area_auto_select.area_keyword;
         if (area_keyword.value == '""') {
@@ -376,6 +380,7 @@ function save_changes_to_dict(silent_flag) {
             settings.homepage = homepage.value;
             settings.ticket_number = ticket_number_value;
             settings.refresh_datetime = refresh_datetime.value;
+            settings.date_auto_select.enable = date_auto_select_enable.checked;
             settings.date_auto_select.mode = date_select_mode.value;
 
             let date_keyword_string = date_keyword.value;
@@ -387,6 +392,7 @@ function save_changes_to_dict(silent_flag) {
             }
             settings.date_auto_select.date_keyword = date_keyword_string;
 
+            settings.area_auto_select.enable = area_auto_select_enable.checked;
             settings.area_auto_select.mode = area_select_mode.value;
 
             let area_keyword_string = area_keyword.value;

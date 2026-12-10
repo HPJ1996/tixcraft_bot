@@ -9270,14 +9270,14 @@ def kham_main(driver, url, config_dict, ocr, Captcha_Browser):
                     Captcha_Browser.set_domain(domain_name)
             break
 
-    #https://kham.com.tw/application/UTK02/UTK0201_.aspx?PRODUCT_ID=XXX
-    if 'utk0201_.aspx?product_id=' in url.lower():
-        is_event_page = False
-        if len(url.split('/'))==6:
-            is_event_page = True
-
-        if is_event_page:
-            #khan_go_buy_redirect(driver, domain_name)
+    # https://kham.com.tw/application/UTK02/UTK0201_.aspx?PRODUCT_ID=XXX
+    if (domain_name.lower() in ('kham.com.tw', 'www.kham.com.tw')
+            and url.partition('?')[0].lower().endswith('/application/utk02/utk0201_.aspx')
+            and config_dict["date_auto_select"]["enable"]):
+        try:
+            driver.execute_script(util.KHAM_OPEN_DATE_SELECTION_SCRIPT)
+        except WebDriverException:
+            # Clicking the button may navigate away before execution returns.
             pass
 
     # https://kham.com.tw/application/UTK02/UTK0201_00.aspx?PRODUCT_ID=N28TFATD
