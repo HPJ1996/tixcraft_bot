@@ -1391,6 +1391,260 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
 
     return is_quit_bot
 
+async def nodriver_kham_fill_login(tab, config_dict):
+    advanced = config_dict["advanced"]
+    account = advanced["kham_account"].strip()
+    if not account:
+        return
+
+    password = advanced.get("kham_password_plaintext", "").strip()
+    if not password:
+        password = util.decrypt_me(advanced.get("kham_password", ""))
+
+    expression = """
+        ((account, password) => {
+            const accountField = document.querySelector('input#ACCOUNT');
+            const passwordField = accountField?.closest('table.login')
+                ?.querySelector('input[type="password"]');
+            const fill = (field, value) => {
+                if (value && field?.getClientRects().length &&
+                    getComputedStyle(field).visibility === 'visible' &&
+                    !field.value && !field.matches(':disabled, [readonly]')) {
+                    field.value = value;
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                    field.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            };
+            fill(accountField, account);
+            if (accountField?.value === account) fill(passwordField, password);
+        })(%s, %s)
+    """ % (json.dumps(account), json.dumps(password))
+    try:
+        await tab.evaluate(expression)
+    except Exception:
+        # The page may navigate while the expression is being evaluated.
+        pass
+
+
+async def nodriver_kham_fill_captcha(tab, ocr, auto_submit=False, verbose=False):
+    if ocr is None:
+        return
+
+    try:
+        captcha = await tab.evaluate("""
+            (() => {
+                const image = document.querySelector('img#chk_pic');
+                const field = document.querySelector('input#CHK');
+                const form = field?.form;
+                if (!form || !field.getClientRects().length ||
+                    field.matches(':disabled, [readonly]') ||
+                    !image?.complete || image.naturalWidth <= 1) return null;
+
+                const message = document.querySelector('#dialog-message');
+                if (message?.getClientRects().length) {
+                    const captchaError = /(?:驗[證証]碼).*(?:錯誤|不正確|不符|失敗|過期|無效)/.test(message.textContent);
+                    const dialog = message.closest('.ui-dialog');
+                    const ok = dialog?.querySelector('.ui-dialog-buttonset button');
+                    const refresh = form.querySelector('img[onclick*="captchaInstance().refresh"]');
+                    if (captchaError && ok && form.dataset.maxbotCaptchaPending &&
+                        Number(form.dataset.maxbotCaptchaAttempts) < 3 &&
+                        (!field.value || field.value === form.dataset.maxbotCaptchaAnswer)) {
+                        const previousImage = form.dataset.maxbotCaptchaPending;
+                        delete form.dataset.maxbotCaptchaPending;
+                        field.value = '';
+                        ok.click();
+                        if (image.currentSrc === previousImage &&
+                            image.src === previousImage && !image.closest('.captcha-wrap')
+                                ?.querySelector('.captcha-mask.is-visible')) refresh?.click();
+                    }
+                    return null;
+                }
+                if (field.value || form.dataset.maxbotCaptchaPending ||
+                    image.dataset.maxbotOcrSource === image.currentSrc) return null;
+
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                canvas.getContext('2d').drawImage(image, 0, 0);
+                image.dataset.maxbotOcrSource = image.currentSrc;
+                return JSON.stringify([image.currentSrc, canvas.toDataURL().split(',')[1]]);
+            })()
+        """)
+        if not isinstance(captcha, str) or not captcha:
+            return
+
+        image_source, image_data = json.loads(captcha)
+        answer = ocr.classification(base64.b64decode(image_data)).strip()
+        if len(answer) != 4 or not answer.isascii() or not answer.isalnum():
+            if verbose:
+                print("Kham OCR did not return four alphanumeric characters.")
+            return
+
+        await tab.evaluate("""
+            ((source, answer, autoSubmit) => {
+                const image = document.querySelector('img#chk_pic');
+                const field = document.querySelector('input#CHK');
+                if (image?.complete && image.currentSrc === source &&
+                    field?.getClientRects().length && !field.value &&
+                    !field.matches(':disabled, [readonly]')) {
+                    field.value = answer;
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                    field.dispatchEvent(new Event('change', { bubbles: true }));
+                    const form = field.form;
+                    const button = form?.querySelector('button[onclick^="doLogin1("]');
+                    if (autoSubmit && button?.getClientRects().length &&
+                        !button.matches(':disabled') &&
+                        form.querySelector('#ACCOUNT')?.value &&
+                        form.querySelector('#PASSWORD')?.value &&
+                        !document.querySelector('#dialog-message')?.getClientRects().length) {
+                        form.dataset.maxbotCaptchaAttempts =
+                            Number(form.dataset.maxbotCaptchaAttempts || 0) + 1;
+                        form.dataset.maxbotCaptchaPending = source;
+                        form.dataset.maxbotCaptchaAnswer = answer;
+                        button.click();
+                    }
+                }
+            })(%s, %s, %s)
+        """ % (json.dumps(image_source), json.dumps(answer), json.dumps(auto_submit)))
+    except Exception as exc:
+        if verbose:
+            print("Kham OCR failed:", type(exc).__name__)
+
+
+async def nodriver_kham_prepare_cart(tab, ticket_number, ocr, verbose=False):
+    if ticket_number < 1:
+        return
+
+    script = r"""
+        ((count, submit) => {
+            const captcha = document.querySelector('input#CHK');
+            const form = captcha?.form;
+            const visible = element => element?.getClientRects().length &&
+                getComputedStyle(element).visibility === 'visible';
+            if (!form || form.dataset.maxbotCaptchaPending ||
+                Array.from(document.querySelectorAll('.ui-dialog')).some(visible)) return false;
+
+            const quantity = Array.from(form.querySelectorAll(
+                'input#AMOUNT, select#AMOUNT, input[name$="$AMOUNT"], select[name$="$AMOUNT"], ' +
+                '.qty-select input[type="text"], .qty-select input[type="number"], .qty-select select'
+            )).find(field => visible(field) && !field.matches(':disabled, [readonly], [aria-disabled="true"]'));
+            if (!quantity) return false;
+
+            if (quantity.value !== count) {
+                if (submit) return false;
+                if (quantity instanceof HTMLSelectElement) {
+                    if (!Array.from(quantity.options).some(option =>
+                        option.value === count && !option.matches(':disabled'))) return false;
+                }
+                quantity.value = count;
+                quantity.dispatchEvent(new Event('input', { bubbles: true }));
+                quantity.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (!quantity.isConnected || quantity.value !== count || !quantity.validity.valid) return false;
+            if (!submit) return true;
+
+            const button = form.querySelector('#addcart button, button#addcart, button[onclick^="addShoppingCart("]')
+                ?? form.querySelector('a#addcart');
+            const image = form.querySelector('img#chk_pic');
+            if (!visible(button) || button.matches(':disabled, .disabled, [aria-disabled="true"]') ||
+                !visible(captcha) || !/^[a-z0-9]{4}$/i.test(captcha.value) ||
+                !image?.complete || image.naturalWidth <= 1 || image.src !== image.currentSrc ||
+                (image.dataset.maxbotOcrSource && image.dataset.maxbotOcrSource !== image.currentSrc) ||
+                Number(form.dataset.maxbotCaptchaAttempts || 0) >= 3) return false;
+
+            form.dataset.maxbotCaptchaAttempts = Number(form.dataset.maxbotCaptchaAttempts || 0) + 1;
+            form.dataset.maxbotCaptchaPending = image.currentSrc;
+            form.dataset.maxbotCaptchaAnswer = captcha.value;
+            button.click();
+            return true;
+        })(%s, %s)
+    """
+    count = json.dumps(str(ticket_number))
+    try:
+        quantity_ready = await tab.evaluate(script % (count, "false"))
+        await nodriver_kham_fill_captcha(tab, ocr, verbose=verbose)
+        if quantity_ready is True:
+            await tab.evaluate(script % (count, "true"))
+    except Exception as exc:
+        if verbose:
+            print("Kham cart preparation failed:", type(exc).__name__)
+
+
+async def nodriver_kham_select_row(tab, config_dict, select_area=False):
+    settings = config_dict["area_auto_select" if select_area else "date_auto_select"]
+    if not settings["enable"]:
+        return
+
+    script = r"""
+        ((selectArea, target) => {
+            const visible = element => element?.getClientRects().length &&
+                getComputedStyle(element).visibility === 'visible';
+            if (Array.from(document.querySelectorAll('.popoutBG, .ui-dialog')).some(visible)) return '[]';
+
+            const selector = selectArea
+                ? 'table#salesTable > tbody > tr, table.eventTABLE > tbody > tr'
+                : 'table.eventTABLE > tbody > tr';
+            const candidates = Array.from(document.querySelectorAll(selector)).flatMap((row, index) => {
+                if (!visible(row) || row.matches('.Soldout, .soldout, [aria-disabled="true"]')) return [];
+
+                const price = row.cells[2];
+                if (!selectArea && price?.querySelector('s, del, font[color="lightblue"]')) {
+                    const availablePrice = price.cloneNode(true);
+                    availablePrice.querySelectorAll('s, del, font[color="lightblue"]').forEach(node => node.remove());
+                    if (!/\d/.test(availablePrice.textContent)) return [];
+                }
+
+                const actionSelector = selectArea
+                    ? 'button.red[onclick], a[href*="UTK0204_" i], a[href*="UTK0205_" i], a[onclick*="doLink("]'
+                    : 'button.red[onclick*="doLink("], button.red[onclick*="VipSellCheck("]';
+                const action = row.querySelector(actionSelector) ??
+                    (selectArea && row.matches('#salesTable tr.status_tr, tr[onclick*="doLink("]') ? row : null);
+                if (!visible(action) || action.matches(':disabled, .disabled, [aria-disabled="true"]')) return [];
+
+                const text = Array.from(row.cells, cell => cell.innerText.trim()).join(' ').trim();
+                const stock = row.closest('#salesTable') ? row.cells[row.cells.length - 1]?.innerText.trim() : '';
+                return [{index, text, stock, action}];
+            });
+            if (target === null) {
+                return JSON.stringify(candidates.map(({index, text, stock}) => ({index, text, stock})));
+            }
+            const match = candidates.find(row => row.index === target.index && row.text === target.text);
+            if (!match || Date.now() - Number(document.body.dataset.maxbotKhamRowClick || 0) < 2000) return false;
+            document.body.dataset.maxbotKhamRowClick = Date.now();
+            match.action.click();
+            return true;
+        })(%s, %s)
+    """
+    area_arg = json.dumps(select_area)
+    try:
+        result = await tab.evaluate(script % (area_arg, "null"))
+        if not isinstance(result, str):
+            return
+        rows = [
+            row for row in json.loads(result)
+            if row["text"] and (not config_dict["keyword_exclude"].strip()
+                or not util.reset_row_text_if_match_keyword_exclude(config_dict, row["text"]))
+            and (not select_area or not (row["stock"] or "").isdecimal()
+                 or int(row["stock"]) >= config_dict["ticket_number"])
+        ]
+        keyword_key = "area_keyword" if select_area else "date_keyword"
+        keyword_string = util.format_config_keyword_for_json(settings[keyword_key].strip())
+        for keyword in json.loads(f"[{keyword_string}]") or [""]:
+            if not isinstance(keyword, str):
+                continue
+            matched = [
+                row for row in rows
+                if util.is_row_match_keyword(json.dumps(keyword), row["text"])
+            ]
+            target = util.get_target_item_from_matched_list(matched, settings["mode"])
+            if target is not None:
+                await tab.evaluate(script % (area_arg, json.dumps(target)))
+                break
+    except Exception as exc:
+        if config_dict["advanced"]["verbose"]:
+            print("Kham row selection failed:", type(exc).__name__)
+
+
 async def nodriver_ticketplus_account_sign_in(tab, config_dict):
     print("nodriver_ticketplus_account_sign_in")
     is_filled_form = False
@@ -3243,19 +3497,31 @@ async def main(args):
         if 'ibon.com' in url:
             await nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser)
 
-        kham_family = False
-        if 'kham.com.tw' in url:
-            kham_family = True
-
-        if 'ticket.com.tw' in url:
-            kham_family = True
-
-        if 'tickets.udnfunlife.com' in url:
-            kham_family = True
-
-        if kham_family:
-            #kham_main(driver, url, config_dict, ocr, Captcha_Browser)
-            pass
+        if 'kham.com.tw' in url.lower():
+            kham_url = urllib.parse.urlsplit(url)
+            if kham_url.hostname in ('kham.com.tw', 'www.kham.com.tw'):
+                if kham_url.path.lower() == '/application/utk13/utk1306_.aspx':
+                    await nodriver_kham_fill_login(tab, config_dict)
+                    await nodriver_kham_fill_captcha(
+                        tab, ocr, auto_submit=config_dict["ocr_captcha"]["force_submit"],
+                        verbose=config_dict["advanced"]["verbose"]
+                    )
+                elif kham_url.path.lower() == '/application/utk02/utk0201_00.aspx':
+                    try:
+                        modal_open = await tab.evaluate(util.kham_presale_fill_expression(config_dict))
+                        if modal_open is not True:
+                            await nodriver_kham_select_row(tab, config_dict)
+                    except Exception:
+                        # The page may navigate while the expression is being evaluated.
+                        pass
+                elif kham_url.path.lower() == '/application/utk02/utk0201_000.aspx':
+                    await nodriver_kham_select_row(tab, config_dict, select_area=True)
+                elif kham_url.path.lower() == '/application/utk02/utk0201_001.aspx':
+                    await nodriver_kham_prepare_cart(
+                        tab, config_dict["ticket_number"], ocr, verbose=config_dict["advanced"]["verbose"]
+                    )
+                elif kham_url.path.lower() == '/application/utk02/utk0205_.aspx':
+                    await nodriver_kham_fill_captcha(tab, ocr, verbose=config_dict["advanced"]["verbose"])
 
         if 'ticketplus.com' in url:
             await nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser)

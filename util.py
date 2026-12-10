@@ -1373,7 +1373,7 @@ def guess_tixcraft_question(driver, question_text):
 
     return answer_list
 
-def get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLINE_FILE):
+def get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLINE_FILE=None):
     local_array = []
     online_array = []
 
@@ -1387,7 +1387,7 @@ def get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLI
 
     # load from internet.
     user_guess_string = ""
-    if os.path.exists(CONST_MAXBOT_ANSWER_ONLINE_FILE):
+    if CONST_MAXBOT_ANSWER_ONLINE_FILE and os.path.exists(CONST_MAXBOT_ANSWER_ONLINE_FILE):
         try:
             with open(CONST_MAXBOT_ANSWER_ONLINE_FILE, "r") as text_file:
                 user_guess_string = text_file.readline()
@@ -1402,6 +1402,41 @@ def get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLI
             online_array = []
 
     return local_array + online_array
+
+
+def kham_presale_fill_expression(config_dict):
+    answers = get_answer_list_from_user_guess_string(config_dict)
+    code = next((answer.strip() for answer in answers
+                 if isinstance(answer, str) and answer.strip()), "")
+    return r"""
+        ((code) => {
+            const field = document.querySelector('.popoutBG input#ID1');
+            const popup = field?.closest('.popoutBG');
+            const label = popup?.querySelector('#L_ID1');
+            const secondField = popup?.querySelector('#TR2');
+            if (!field?.getClientRects().length ||
+                getComputedStyle(field).visibility !== 'visible' ||
+                !/^presale\s+code\s*[:：]?$/i.test(label?.textContent.trim() ?? '') ||
+                secondField?.getClientRects().length) {
+                if (popup) delete popup.dataset.maxbotPresaleSubmitted;
+                return false;
+            }
+            if (!code || popup.dataset.maxbotPresaleSubmitted) return true;
+
+            if (!field.value && !field.matches(':disabled, [readonly]')) {
+                field.value = code;
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            const submit = popup.querySelector('button[onclick^="DoVIPLogin("]');
+            if (field.value === code && submit?.getClientRects().length &&
+                getComputedStyle(submit).visibility === 'visible' && !submit.matches(':disabled')) {
+                popup.dataset.maxbotPresaleSubmitted = 'true';
+                submit.click();
+            }
+            return true;
+        })(%s)
+    """ % json.dumps(code)
 
 def check_answer_keep_symbol(captcha_text_div_text):
     is_need_keep_symbol = False

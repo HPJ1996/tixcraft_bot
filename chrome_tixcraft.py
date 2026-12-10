@@ -9282,6 +9282,13 @@ def kham_main(driver, url, config_dict, ocr, Captcha_Browser):
 
     # https://kham.com.tw/application/UTK02/UTK0201_00.aspx?PRODUCT_ID=N28TFATD
     if 'utk0201_00.aspx?product_id=' in url.lower():
+        if domain_name.lower() in ('kham.com.tw', 'www.kham.com.tw'):
+            try:
+                if driver.execute_script("return " + util.kham_presale_fill_expression(config_dict).strip()):
+                    return
+            except WebDriverException:
+                return
+
         is_event_page = False
         if len(url.split('/'))==6:
             is_event_page = True
