@@ -461,6 +461,7 @@ def get_uc_options(uc, config_dict, webdriver_path):
                 clone_ext = ext.replace(CONST_MAXBOT_EXTENSION_NAME, "tmp_" + CONST_MAXBOT_EXTENSION_NAME + "_" + config_dict["token"])
                 if not os.path.exists(clone_ext):
                     os.mkdir(clone_ext)
+                    util.register_temporary_extension(clone_ext)
                 util.copytree(ext, clone_ext)
                 ext = clone_ext
                 util.dump_settings_to_maxbot_plus_extension(ext, config_dict, CONST_MAXBOT_CONFIG_FILE)
@@ -468,6 +469,7 @@ def get_uc_options(uc, config_dict, webdriver_path):
                 clone_ext = ext.replace(CONST_MAXBLOCK_EXTENSION_NAME, "tmp_" + CONST_MAXBLOCK_EXTENSION_NAME + "_" + config_dict["token"])
                 if not os.path.exists(clone_ext):
                     os.mkdir(clone_ext)
+                    util.register_temporary_extension(clone_ext)
                 util.copytree(ext, clone_ext)
                 ext = clone_ext
                 util.dump_settings_to_maxblock_plus_extension(ext, config_dict, CONST_MAXBOT_CONFIG_FILE, CONST_MAXBLOCK_EXTENSION_FILTER)
@@ -11092,6 +11094,7 @@ def main(args):
             print("web driver not accessible!")
             break
 
+        is_quit_bot = is_quit_bot or util.is_maxbot_settings_closed()
         if not is_quit_bot:
             url, is_quit_bot = get_current_url(driver)
             #print("url:", url)

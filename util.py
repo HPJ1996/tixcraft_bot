@@ -1,3 +1,4 @@
+import atexit
 import base64
 import json
 import os
@@ -10,6 +11,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from typing import Optional
 import smtplib
@@ -2026,7 +2028,7 @@ def get_kktix_status_by_url(url):
             #print(registerStatus)
     return registerStatus
 
-def launch_maxbot(script_name="chrome_tixcraft", filename="", homepage="", kktix_account = "", kktix_password="", window_size="", headless=""):
+def launch_maxbot(script_name="chrome_tixcraft", filename="", homepage="", kktix_account = "", kktix_password="", window_size="", headless="", settings_session=None):
     cmd_argument = []
     if len(filename) > 0:
         cmd_argument.append('--input=' + filename)
@@ -2042,6 +2044,7 @@ def launch_maxbot(script_name="chrome_tixcraft", filename="", homepage="", kktix
         cmd_argument.append('--headless=' + headless)
 
     working_dir = os.path.dirname(os.path.realpath(__file__))
+    env = {**os.environ, "MAXBOT_SETTINGS_SESSION": settings_session} if settings_session else None
     if hasattr(sys, 'frozen'):
         print("execute in frozen mode")
         # check platform here.
@@ -2053,17 +2056,47 @@ def launch_maxbot(script_name="chrome_tixcraft", filename="", homepage="", kktix
         if platform.system() == 'Windows':
             print("execute .exe binary.")
             cmd = script_name + '.exe ' + ' '.join(cmd_argument)
-        subprocess.Popen(cmd, shell=True, cwd=working_dir)
+        subprocess.Popen(cmd, shell=True, cwd=working_dir, env=env)
     else:
         print("Launch with Python:", sys.executable)
         try:
             cmd_array = [sys.executable, script_name + '.py'] + cmd_argument
-            subprocess.Popen(cmd_array, cwd=working_dir)
+            subprocess.Popen(cmd_array, cwd=working_dir, env=env)
         except OSError as exc:
             print("Could not launch MaxBot:", exc)
 
 def get_token():
     return str(uuid.uuid4().hex)
+
+
+def is_maxbot_settings_closed():
+    session = os.environ.get("MAXBOT_SETTINGS_SESSION")
+    return bool(session and not os.path.isdir(session))
+
+
+def register_temporary_extension(path):
+    atexit.register(_remove_temporary_extension, pathlib.Path(path).absolute())
+
+
+def _remove_temporary_extension(path):
+    webdriver_dir = pathlib.Path(get_app_root()).resolve() / "webdriver"
+    if (path.parent != webdriver_dir
+            or not re.fullmatch(r"tmp_Max(?:bot|block)plus_[\d.]+_[0-9a-f]{32}", path.name)):
+        return
+
+    for attempt in range(5):
+        try:
+            if path.resolve() != path or path.is_symlink():
+                return
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if attempt == 4:
+                print(f"Could not remove temporary extension {path}: {exc}")
+            else:
+                time.sleep(0.2)
 
 def copytree(src, dst, symlinks=False, ignore=None):
     for item in os.listdir(src):

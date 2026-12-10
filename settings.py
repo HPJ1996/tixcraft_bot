@@ -5,9 +5,9 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -304,7 +304,11 @@ def launch_maxbot():
             window_size = window_size + "," + str(launch_counter)
             #print("window_size:", window_size)
 
-    threading.Thread(target=util.launch_maxbot, args=(script_name,"","","","",window_size,)).start()
+    threading.Thread(
+        target=util.launch_maxbot,
+        kwargs={"script_name": script_name, "window_size": window_size,
+                "settings_session": GLOBAL_SETTINGS_SESSION},
+    ).start()
 
 def change_maxbot_status_by_keyword():
     config_filepath, config_dict = load_json()
@@ -381,17 +385,6 @@ def clean_tmp_file():
     for item in target_folder_list:
         if item.endswith(".tmp"):
             os.remove(os.path.join(Root_Dir, item))
-
-    # clean generated ext.
-    webdriver_folder = os.path.join(Root_Dir, "webdriver")
-    target_folder_list = os.listdir(webdriver_folder)
-    for item in target_folder_list:
-        if item.startswith("tmp_"):
-            try:
-                shutil.rmtree(os.path.join(webdriver_folder, item))
-            except Exception as exc:
-                print(exc)
-                pass
 
 class QuestionHandler(tornado.web.RequestHandler):
     def get(self):
@@ -704,15 +697,16 @@ if __name__ == "__main__":
     global GLOBAL_SERVER_SHUTDOWN
     GLOBAL_SERVER_SHUTDOWN = False
     
-    threading.Thread(target=settgins_gui_timer, daemon=True).start()
-    threading.Thread(target=web_server, daemon=True).start()
-    
-    clean_tmp_file()
-    clean_extension_status()
+    GLOBAL_SETTINGS_SESSION = tempfile.mkdtemp(prefix="maxbot-settings-")
+    try:
+        clean_tmp_file()
+        clean_extension_status()
+        threading.Thread(target=settgins_gui_timer, daemon=True).start()
+        threading.Thread(target=web_server, daemon=True).start()
 
-    print("To exit web server press Ctrl + C.")
-    while True:
-        time.sleep(0.4)
-        if GLOBAL_SERVER_SHUTDOWN:
-            break
+        print("To exit web server press Ctrl + C.")
+        while not GLOBAL_SERVER_SHUTDOWN:
+            time.sleep(0.4)
+    finally:
+        os.rmdir(GLOBAL_SETTINGS_SESSION)
     print("Bye bye, see you next time.")

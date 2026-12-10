@@ -3065,6 +3065,7 @@ def get_extension_config(config_dict):
             clone_ext = ext.replace(CONST_MAXBOT_EXTENSION_NAME, "tmp_" + CONST_MAXBOT_EXTENSION_NAME + "_" + config_dict["token"])
             if not os.path.exists(clone_ext):
                 os.mkdir(clone_ext)
+                util.register_temporary_extension(clone_ext)
             util.copytree(ext, clone_ext)
 
             conf.add_extension(clone_ext)
@@ -3482,6 +3483,7 @@ async def main(args):
             print("nodriver not accessible!")
             break
 
+        is_quit_bot = is_quit_bot or util.is_maxbot_settings_closed()
         if not is_quit_bot:
             url, is_quit_bot, reset_act_tab = await nodriver_current_url(driver, tab)
             if not reset_act_tab is None:
@@ -3492,7 +3494,7 @@ async def main(args):
         if is_quit_bot:
             print("start to quit bot...")
             try:
-                await driver.stop()
+                driver.stop()
                 driver = None
             except Exception as e:
                 pass
